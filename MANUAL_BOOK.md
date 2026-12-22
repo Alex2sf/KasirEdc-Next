@@ -1,71 +1,27 @@
 # Buku Panduan Pengguna (Manual Book)
 ## SHANTI BASRI CELL: Sistem Kasir BRILink & Konter
 
-Dokumen ini adalah panduan operasional harian untuk **Owner / Pemilik**, **Admin Saldo & Stok**, dan **Kasir Operasional** dalam menggunakan aplikasi web **SHANTI BASRI CELL**.
+Dokumen ini adalah panduan operasional harian untuk **Owner / Pemilik**, **Admin Saldo & Stok**, dan **Kasir Operasional** dalam menggunakan aplikasi web **SHANTI BASRI CELL** (`https://kasiredc.my.id/`). Setiap gambar diambil langsung dari web aktif dan diberi **tanda kotak/lingkaran merah, tanda panah, serta angka bernomor** untuk memudahkan identifikasi tombol dan kolom penting.
 
 ---
 
 ## Daftar Isi
-1. [Gambaran Umum & Arsitektur Sistem](#1-gambaran-umum--arsitektur-sistem)
-2. [Cara Menjalankan Aplikasi](#2-cara-menjalankan-aplikasi)
-3. [Akun, Role & Matriks Hak Akses](#3-akun-role--matriks-hak-akses)
-4. [Panduan Setiap Halaman](#4-panduan-setiap-halaman)
-   - [4.1 Halaman Login (`/login`)](#41-halaman-login-login)
-   - [4.2 Dashboard Operasional (`/`)](#42-dashboard-operasional-)
-   - [4.3 Transaksi Agen BRILink & PPOB (`/transaksi-agen`)](#43-transaksi-agen-brilink--ppob-transaksi-agen)
-   - [4.4 Kasir Fisik & Stok Barang (`/kasir-fisik`)](#44-kasir-fisik--stok-barang-kasir-fisik)
-   - [4.5 Saldo Akun, Pindah Saldo & Operasional (`/akun-kas`)](#45-saldo-akun-pindah-saldo--operasional-akun-kas)
-   - [4.6 Kalkulator Tunai Laci Kas (`/kalkulator`)](#46-kalkulator-tunai-laci-kas-kalkulator)
-   - [4.7 Pengaturan Tarif Admin Otomatis (`/pengaturan`)](#47-pengaturan-tarif-admin-otomatis-pengaturan)
-   - [4.8 Kelola User & Hak Akses Role (`/pengguna`)](#48-kelola-user--hak-akses-role-pengguna)
-5. [SOP Operasional Harian Konter](#5-sop-operasional-harian-konter)
-6. [Aturan Perhitungan Buku Kas (Otomatis)](#6-aturan-perhitungan-buku-kas-otomatis)
-7. [Panduan Troubleshooting (Pemecahan Masalah)](#7-panduan-troubleshooting-pemecahan-masalah)
+1. [Akun, Role & Matriks Hak Akses](#1-akun-role--matriks-hak-akses)
+2. [Panduan Setiap Halaman](#2-panduan-setiap-halaman)
+   - [2.1 Halaman Login (`/login`)](#21-halaman-login-login)
+   - [2.2 Dashboard Operasional (`/`)](#22-dashboard-operasional-)
+   - [2.3 Transaksi Agen BRILink & PPOB (`/transaksi-agen`)](#23-transaksi-agen-brilink--ppob-transaksi-agen)
+   - [2.4 Kasir Fisik & Stok Barang (`/kasir-fisik`)](#24-kasir-fisik--stok-barang-kasir-fisik)
+   - [2.5 Saldo Akun, Pindah Saldo & Operasional (`/akun-kas`)](#25-saldo-akun-pindah-saldo--operasional-akun-kas)
+   - [2.6 Kalkulator Tunai Laci Kas (`/kalkulator`)](#26-kalkulator-tunai-laci-kas-kalkulator)
+   - [2.7 Pengaturan Tarif Admin Otomatis (`/pengaturan`)](#27-pengaturan-tarif-admin-otomatis-pengaturan)
+   - [2.8 Kelola User & Hak Akses Role (`/pengguna`)](#28-kelola-user--hak-akses-role-pengguna)
+3. [SOP Operasional Harian Konter](#3-sop-operasional-harian-konter)
+4. [Aturan Perhitungan Buku Kas (Otomatis)](#4-aturan-perhitungan-buku-kas-otomatis)
 
 ---
 
-## 1. Gambaran Umum & Arsitektur Sistem
-
-Aplikasi **SHANTI BASRI CELL** (alamat produksi: **https://kasiredc.my.id**) dirancang untuk mencatat dan mengontrol dua lini usaha dalam satu layar:
-- **Transaksi Agen**: Setor Tunai, Transfer Antar Bank, Tarik Tunai, Pulsa, Paket Internet, Token Listrik / PLN, PDAM, BPJS, dan Top Up E-Wallet.
-- **Kasir Fisik**: Penjualan barang konter (kartu perdana, rokok, korek, parfum, ATK, obat ringan) dengan dukungan **Barcode Scanner USB/Bluetooth** serta kontrol stok dan HPP.
-
-| Komponen | Alamat / Lokasi | Keterangan |
-| :--- | :--- | :--- |
-| **Akses Web (Produksi)** | `https://kasiredc.my.id` | Alamat utama aplikasi kasir untuk penggunaan harian |
-| **Backend API (Lokal)** | `C:\laragon\www\edckasir` | Laravel (PHP 8.3 via Laragon Apache): `http://localhost/edckasir/public/api/v1` |
-| **Database (Lokal)** | MySQL 8.0 (Laragon) | Database `edckasir` (test: `edckasir_test`) |
-| **Frontend Web (Lokal)** | `c:\Users\ALEX\Downloads\edc\frontend` | Next.js 16 (React 19, Tailwind CSS v4): `http://localhost:3000` atau `http://localhost:3001` |
-
----
-
-## 2. Cara Menjalankan Aplikasi
-
-### Langkah 1: Nyalakan Backend (Laragon)
-1. Buka aplikasi **Laragon**.
-2. Klik tombol **Start All** dan pastikan layanan **Apache** serta **MySQL** berstatus aktif (hijau).
-3. Tidak perlu membuka terminal khusus untuk backend. Endpoint API otomatis aktif di `http://localhost/edckasir/public/api/v1`.
-
-### Langkah 2: Nyalakan Frontend (Next.js)
-Buka PowerShell / Terminal, lalu jalankan:
-```powershell
-cd "c:\Users\ALEX\Downloads\edc\frontend"
-pnpm run dev
-```
-Jika port `3000` sedang dipakai aplikasi lain, jalankan build produksi di port `3001`:
-```powershell
-cd "c:\Users\ALEX\Downloads\edc\frontend"
-pnpm run build
-pnpm exec next start -p 3001
-```
-
-### Langkah 3: Buka di Browser
-- Kunjungi `http://localhost:3000` (atau `http://localhost:3001` bila menggunakan port `3001`).
-- Pastikan indikator di panel kiri halaman login bertuliskan **`Server Kasir Terhubung`** (titik hijau).
-
----
-
-## 3. Akun, Role & Matriks Hak Akses
+## 1. Akun, Role & Matriks Hak Akses
 
 Aplikasi menggunakan sistem **Role-Based Access Control (RBAC)** dengan tabel `roles` dan `users` di database MySQL `edckasir`.
 
@@ -94,11 +50,18 @@ Aplikasi menggunakan sistem **Role-Based Access Control (RBAC)** dengan tabel `r
 
 ---
 
-## 4. Panduan Setiap Halaman
+## 2. Panduan Setiap Halaman
 
-### 4.1 Halaman Login (`/login`)
+### 2.1 Halaman Login (`/login`)
 
-![Halaman Login SHANTI BASRI CELL](docs/screenshots/01-login.png)
+![Halaman Login SHANTI BASRI CELL](docs/screenshots-annotated/01-login.png)
+
+**Keterangan angka merah:**
+1. **Server Kasir Terhubung**: Indikator koneksi ke server (`GET /api/v1/health`). Hijau berarti siap dipakai.
+2. **Mode Malam**: Tombol pindah tampilan Mode Siang / Mode Malam.
+3. **Kolom Username & Password**: Isi akun kerja sesuai jabatan masing-masing.
+4. **Ikon Mata**: Klik untuk melihat atau menyembunyikan password sebelum login.
+5. **Masuk ke Kasir**: Tombol masuk ke dashboard aplikasi.
 
 - **Indikator Koneksi Server**: Otomatis memeriksa koneksi ke `GET /api/v1/health`.
   - Titik hijau (`Server Kasir Terhubung`): siap login.
@@ -109,9 +72,16 @@ Aplikasi menggunakan sistem **Role-Based Access Control (RBAC)** dengan tabel `r
 
 ---
 
-### 4.2 Dashboard Operasional (`/`)
+### 2.2 Dashboard Operasional (`/`)
 
-![Dashboard Operasional SHANTI BASRI CELL](docs/screenshots/02-dashboard.png)
+![Dashboard Operasional SHANTI BASRI CELL](docs/screenshots-annotated/02-dashboard.png)
+
+**Keterangan angka merah:**
+1. **Menu Navigasi (Hamburger)**: Membuka daftar menu sidebar ke seluruh halaman aplikasi.
+2. **Tombol Aksi Cepat**: Pintasan ke **+ Transaksi Agen**, **Kasir Fisik**, **Export Excel**, dan **Laporan WA**.
+3. **Total Semua Akun**: Gabungan saldo seluruh 13 akun aktif (`Laci Kas`, bank, e-wallet, dan provider PPOB).
+4. **Kelola & Pindah Saldo**: Pintasan menuju halaman `/akun-kas` untuk pindah saldo, edit saldo, atau catat belanja.
+5. **Mode Malam & Keluar**: Ganti tema tampilan atau logout dari akun shift.
 
 Halaman ringkasan harian untuk memantau posisi uang dan keuntungan toko secara real-time:
 1. **Tombol Aksi Cepat** (bagian atas):
@@ -126,13 +96,27 @@ Halaman ringkasan harian untuk memantau posisi uang dan keuntungan toko secara r
 
 ---
 
-### 4.3 Transaksi Agen BRILink & PPOB (`/transaksi-agen`)
+### 2.3 Transaksi Agen BRILink & PPOB (`/transaksi-agen`)
 
-![Halaman Riwayat Transaksi Agen](docs/screenshots/03-transaksi-agen.png)
+![Halaman Riwayat Transaksi Agen](docs/screenshots-annotated/03-transaksi-agen.png)
+
+**Keterangan angka merah:**
+1. **Export Excel**: Mengunduh rekap transaksi ke file `.xlsx`.
+2. **+ Transaksi Baru**: Membuka formulir pencatatan transaksi agen baru.
+3. **Ringkasan per Kategori**: Total nominal, jumlah transaksi, dan profit untuk Setor/Transfer, Tarik Tunai, serta Pulsa/Token/PPOB.
+4. **Filter Riwayat**: Saring berdasarkan rentang tanggal, kategori layanan, atau centang **Hutang Belum Lunas Saja**.
 
 #### A. Mencatat Transaksi Baru
 
-![Modal Transaksi Agen Baru dengan Tarif Otomatis](docs/screenshots/04-modal-transaksi-baru.png)
+![Modal Transaksi Agen Baru dengan Tarif Otomatis](docs/screenshots-annotated/04-modal-transaksi-baru.png)
+
+**Keterangan angka merah:**
+1. **Jenis Layanan & Akun Sumber**: Pilih layanan (mis. Setor Tunai) dan mesin EDC/bank/provider sumber.
+2. **Nominal Transaksi (Rp)**: Masukkan nominal pokok transaksi (contoh: `200000`).
+3. **Rincian Biaya Admin (Otomatis)**: Admin Bank dan Admin Agen terisi otomatis dari tabel tier nominal.
+4. **Ringkasan Bayar & Profit**: Cek nominal yang dibayar pelanggan (`Rp 205.000`) dan profit bersih (`Rp 4.000`).
+5. **Bayar Nanti (Hutang Pelanggan)**: Centang bila pelanggan belum membayar lunas (nama pelanggan wajib diisi).
+6. **Simpan Transaksi**: Menyimpan data dan langsung memperbarui saldo rekening serta laci kas.
 
 1. Klik tombol **Transaksi Baru**.
 2. Pilih **Jenis Layanan** (`Setor Tunai`, `Transfer Antar Bank`, `Tarik Tunai`, `Pulsa Reguler`, `Paket Internet`, `Token Listrik / PLN`, `Tagihan PDAM`, `Tagihan BPJS`, atau `Top Up E-Wallet`).
@@ -167,9 +151,16 @@ Halaman ringkasan harian untuk memantau posisi uang dan keuntungan toko secara r
 
 ---
 
-### 4.4 Kasir Fisik & Stok Barang (`/kasir-fisik`)
+### 2.4 Kasir Fisik & Stok Barang (`/kasir-fisik`)
 
-![Halaman Kasir Fisik dan Stok Barang](docs/screenshots/05-kasir-fisik.png)
+![Halaman Kasir Fisik dan Stok Barang](docs/screenshots-annotated/05-kasir-fisik.png)
+
+**Keterangan angka merah:**
+1. **+ Produk Baru**: Menambah barang konter baru lengkap dengan barcode, HPP, harga jual, dan stok awal.
+2. **Kolom Scan Barcode**: Arahkan barcode scanner ke produk lalu tekan **Enter** atau klik **Scan** untuk memasukkan ke keranjang.
+3. **Pencarian Barang Manual**: Cari barang berdasarkan nama, kategori, atau barcode jika tidak memakai scanner.
+4. **Akun Pembayaran & Hutang**: Pilih rekening/laci penerima uang atau centang **Hutang / Bayar Nanti**.
+5. **Bayar & Simpan Penjualan**: Menyelesaikan nota penjualan, mengurangi stok, dan menambah kas otomatis.
 
 Seluruh proses penjualan, pencarian produk, restock, dan opname digabung dalam satu halaman agar kasir tidak perlu berpindah menu.
 
@@ -194,9 +185,16 @@ Pada tab **Daftar Produk & Stok**, pengguna dengan izin `can_manage_products` me
 
 ---
 
-### 4.5 Saldo Akun, Pindah Saldo & Operasional (`/akun-kas`)
+### 2.5 Saldo Akun, Pindah Saldo & Operasional (`/akun-kas`)
 
-![Halaman Akun dan Buku Besar Arus Kas](docs/screenshots/06-akun-kas.png)
+![Halaman Akun dan Buku Besar Arus Kas](docs/screenshots-annotated/06-akun-kas.png)
+
+**Keterangan angka merah:**
+1. **+ Akun Baru**: Menambahkan rekening bank, e-wallet, provider, atau laci kas baru.
+2. **Pindah Saldo**: Memindahkan dana antar rekening lengkap dengan opsi biaya transfer bank.
+3. **Operasional / Belanja**: Mencatat uang keluar belanja toko atau uang masuk tambah modal.
+4. **Laporan WA**: Membuka rekap saldo dan transaksi harian siap kirim ke WhatsApp.
+5. **Edit Saldo**: Menyesuaikan saldo riil suatu akun langsung dari kartunya (khusus Admin Saldo & Owner).
 
 Halaman ini menampilkan seluruh posisi saldo rekening/e-wallet/provider beserta **Buku Besar Arus Kas (Mutasi Saldo)**.
 
@@ -210,9 +208,14 @@ Halaman ini menampilkan seluruh posisi saldo rekening/e-wallet/provider beserta 
 
 ---
 
-### 4.6 Kalkulator Tunai Laci Kas (`/kalkulator`)
+### 2.6 Kalkulator Tunai Laci Kas (`/kalkulator`)
 
-![Halaman Kalkulator Tunai Laci Kas](docs/screenshots/07-kalkulator.png)
+![Halaman Kalkulator Tunai Laci Kas](docs/screenshots-annotated/07-kalkulator.png)
+
+**Keterangan angka merah:**
+1. **Reset Hitungan**: Mengosongkan seluruh jumlah pecahan kembali ke `Rp 0`.
+2. **Kartu Rekonsiliasi**: Perbandingan otomatis antara **Saldo Laci Kas (Sistem)**, **Total Uang Fisik Dihitung**, dan **Selisih**.
+3. **Tombol Cepat & Qty Pecahan**: Tekan `-1`, `+1`, `+5`, `+10`, atau ketik langsung jumlah lembar/keping untuk tiap pecahan.
 
 Alat bantu hitung fisik uang di laci saat serah terima shift atau tutup toko:
 1. Bandingkan otomatis dengan kartu **Saldo Laci Kas (Sistem)**.
@@ -224,9 +227,15 @@ Alat bantu hitung fisik uang di laci saat serah terima shift atau tutup toko:
 
 ---
 
-### 4.7 Pengaturan Tarif Admin Otomatis (`/pengaturan`)
+### 2.7 Pengaturan Tarif Admin Otomatis (`/pengaturan`)
 
-![Halaman Pengaturan Tarif Admin Otomatis](docs/screenshots/08-pengaturan-tarif.png)
+![Halaman Pengaturan Tarif Admin Otomatis](docs/screenshots-annotated/08-pengaturan-tarif.png)
+
+**Keterangan angka merah:**
+1. **+ Tambah Tier Tarif**: Tombol utama untuk menambah aturan range nominal baru.
+2. **+ Tier Baru**: Pintasan menambah tier khusus di dalam kartu layanan tertentu (mis. Setor Tunai).
+3. **Kolom Admin Agen (Profit)**: Nilai keuntungan bersih agen yang otomatis dihitung untuk tiap range nominal.
+4. **Ikon Hapus (Tempat Sampah)**: Menghapus baris tier tarif yang sudah tidak digunakan.
 
 Khusus **Owner** (atau role yang diberi izin `can_manage_tariffs`):
 - Setiap layanan memiliki daftar range nominal (`Nominal Minimal` sampai `Nominal Maksimal`), **Admin Bank**, dan **Admin Agen (Profit)**.
@@ -236,9 +245,15 @@ Khusus **Owner** (atau role yang diberi izin `can_manage_tariffs`):
 
 ---
 
-### 4.8 Kelola User & Hak Akses Role (`/pengguna`)
+### 2.8 Kelola User & Hak Akses Role (`/pengguna`)
 
-![Halaman Kelola User dan Hak Akses Role](docs/screenshots/09-kelola-user-role.png)
+![Halaman Kelola User dan Hak Akses Role](docs/screenshots-annotated/09-kelola-user-role.png)
+
+**Keterangan angka merah:**
+1. **+ Tambah User**: Membuat akun pegawai baru lengkap dengan role, password, dan PIN otorisasi.
+2. **Tab Daftar Pengguna & Matriks Role**: Beralih antara manajemen akun pegawai dan pengaturan 5 izin per role.
+3. **Kolom PIN Otorisasi**: Menunjukkan apakah akun memiliki PIN aktif untuk otorisasi void atau diskon khusus kasir.
+4. **Edit / Reset**: Mengubah nama/role, mereset password atau PIN, serta mengaktifkan/menonaktifkan akun.
 
 Khusus **Owner** (atau role yang diberi izin `can_manage_users`), terbagi menjadi 2 tab:
 
@@ -255,7 +270,7 @@ Khusus **Owner** (atau role yang diberi izin `can_manage_users`), terbagi menjad
 
 ---
 
-## 5. SOP Operasional Harian Konter
+## 3. SOP Operasional Harian Konter
 
 ```mermaid
 flowchart LR
@@ -269,7 +284,7 @@ flowchart LR
 ```
 
 1. **Awal Shift / Buka Toko**:
-   - Pastikan Laragon (`Apache` & `MySQL`) menyala dan indikator login hijau.
+   - Buka **`https://kasiredc.my.id/`** dan pastikan indikator koneksi login berwarna hijau (**Server Kasir Terhubung**).
    - Login dengan akun shift masing-masing (jangan berbagi password Owner).
    - Cek posisi saldo akun di **Dashboard** atau **Akun & Arus Kas**.
 2. **Selama Operasional**:
@@ -286,7 +301,7 @@ flowchart LR
 
 ---
 
-## 6. Aturan Perhitungan Buku Kas (Otomatis)
+## 4. Aturan Perhitungan Buku Kas (Otomatis)
 
 Setiap transaksi menggerakkan dua akun secara atomik di dalam satu transaksi database (`DB::transaction` + `lockForUpdate()`), sehingga saldo tidak akan pernah selisih walaupun diinput cepat:
 
@@ -299,17 +314,3 @@ Setiap transaksi menggerakkan dua akun secara atomik di dalam satu transaksi dat
 | **Pindah Saldo** | `Rp 300.000`, biaya bank `Rp 2.500` | Asal `-Rp 302.500` | Tujuan `+Rp 300.000` | `Rp 0` |
 
 > **Catatan Proteksi Saldo:** Sistem otomatis **menolak** transaksi keluar (Setor, Transfer, PPOB, Pindah Saldo, Operasional Keluar) bila saldo akun yang dipilih tidak mencukupi. Lakukan **Pindah Saldo** atau top up terlebih dahulu.
-
----
-
-## 7. Panduan Troubleshooting (Pemecahan Masalah)
-
-| Masalah | Penyebab Umum | Solusi |
-| :--- | :--- | :--- |
-| Muncul **`Server Kasir Tidak Terjangkau`** di halaman login | Apache atau MySQL di Laragon belum menyala | Buka Laragon lalu klik **Start All**, kemudian muat ulang browser (`F5`). |
-| Frontend gagal jalan (`EADDRINUSE :::3000`) | Port `3000` sedang dipakai aplikasi lain | Jalankan di port `3001`: `pnpm exec next start -p 3001`. |
-| Muncul error `Saldo akun ... tidak mencukupi` | Saldo bank/provider di sistem kurang dari nominal transaksi | Cek saldo di `/akun-kas`, lalu minta **Admin Saldo / Owner** melakukan **Pindah Saldo** atau **Edit Saldo**. |
-| `Barcode "..." tidak ditemukan` saat scan | Produk belum didaftarkan atau barcode berbeda | Daftarkan produk beserta barcode-nya di tab **Daftar Produk & Stok** oleh **Admin Saldo / Owner**, atau cari produk manual. |
-| Tombol **Edit Saldo**, **+ Stok**, atau **Produk Baru** tidak muncul | Login menggunakan akun **Kasir** | Fitur tersebut memang dikunci khusus **Admin Saldo** dan **Owner**. Hubungi Owner/Admin jika perlu penyesuaian. |
-| Kasir lupa password atau PIN otorisasi tidak valid | Salah ketik atau belum diset | Login sebagai **Owner**, buka **Kelola User & Role** (`/pengguna`), klik **Edit / Reset** pada akun terkait. |
-| Ingin mereset database lokal ke kondisi awal (kosong) | Keperluan uji coba ulang | Jalankan di `C:\laragon\www\edckasir`: `C:\laragon\bin\php\php-8.3.28-Win32-vs16-x64\php.exe artisan migrate:fresh --seed`. *(Perhatian: menghapus seluruh data transaksi!)* |

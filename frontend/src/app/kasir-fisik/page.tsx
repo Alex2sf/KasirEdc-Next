@@ -3,6 +3,8 @@
 import {
   IconBarcode,
   IconCheck,
+  IconDownload,
+  IconFileSpreadsheet,
   IconMinus,
   IconPackageImport,
   IconPlus,
@@ -10,13 +12,14 @@ import {
   IconScale,
   IconSearch,
   IconTrash,
+  IconUpload,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AppShell } from '@/components/AppShell';
 import { Modal } from '@/components/Modal';
 import { EmptyState, ErrorState, LoadingState } from '@/components/StateViews';
-import { apiFetch, getStoredUser, userCan } from '@/lib/api';
+import { apiFetch, downloadApiFile, getStoredUser, userCan } from '@/lib/api';
 import { formatDateTimeWib, formatRupiah } from '@/lib/format';
 
 interface Product {
@@ -105,6 +108,11 @@ export default function KasirFisikPage() {
   const [opnameTarget, setOpnameTarget] = useState<Product | null>(null);
   const [opnameStock, setOpnameStock] = useState('');
   const [opnameNotes, setOpnameNotes] = useState('');
+
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const [csvFeedback, setCsvFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [voidTarget, setVoidTarget] = useState<PhysicalSale | null>(null);
   const [voidReason, setVoidReason] = useState('');
@@ -247,6 +255,58 @@ export default function KasirFisikPage() {
     },
   });
 
+  const importMutation = useMutation({
+    mutationFn: (file: File) => {
+      const form = new FormData();
+      form.append('file', file);
+      return apiFetch<{ created: number; updated: number }>('/products-csv/import', {
+        method: 'POST',
+        body: form,
+      });
+    },
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
+      setCsvFeedback({
+        type: 'ok',
+        text: `Impor berhasil: ${res.created} barang baru, ${res.updated} barang diperbarui.`,
+      });
+    },
+    onError: (err: unknown) => {
+      setCsvFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengimpor file',
+      });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<{ deleted: boolean; archived: boolean; message: string }>(`/products/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
+      setDeleteTarget(null);
+      setDeleteError(null);
+      setCsvFeedback({ type: 'ok', text: res.message });
+    },
+    onError: (err: unknown) => {
+      setDeleteError(err instanceof Error ? err.message : 'Gagal menghapus produk');
+    },
+  });
+
+  const downloadCsv = (path: string, filename: string) => {
+    setCsvFeedback(null);
+    downloadApiFile(path, filename).catch((err: unknown) =>
+      setCsvFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengunduh file',
+      }),
+    );
+  };
+
   const restockMutation = useMutation({
     mutationFn: () =>
       apiFetch(`/products/${restockTarget!.id}/restock`, {
@@ -360,16 +420,74 @@ export default function KasirFisikPage() {
             </p>
           </div>
           {canManageProducts && (
-            <button
-              type="button"
-              onClick={openAddProduct}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#0F4C81] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0c3d68] dark:bg-blue-600 dark:hover:bg-blue-700"
-            >
-              <IconPlus className="h-4 w-4" />
-              <span>Produk Baru</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => downloadCsv('/products-csv/template', 'template-data-barang.csv')}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+              >
+                <IconFileSpreadsheet className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                <span>Format Impor</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadCsv(
+                    '/products-csv/export',
+                    `data-barang-${new Date().toISOString().slice(0, 10)}.csv`,
+                  )
+                }
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+              >
+                <IconDownload className="h-4 w-4" />
+                <span>Ekspor</span>
+              </button>
+              <button
+                type="button"
+                disabled={importMutation.isPending}
+                onClick={() => importInputRef.current?.click()}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+              >
+                <IconUpload className="h-4 w-4" />
+                <span>{importMutation.isPending ? 'Mengimpor...' : 'Impor'}</span>
+              </button>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) {
+                    setCsvFeedback(null);
+                    importMutation.mutate(file);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={openAddProduct}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#0F4C81] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0c3d68] dark:bg-blue-600 dark:hover:bg-blue-700"
+              >
+                <IconPlus className="h-4 w-4" />
+                <span>Produk Baru</span>
+              </button>
+            </div>
           )}
         </div>
+
+        {csvFeedback && (
+          <div
+            className={`rounded-lg border px-4 py-2.5 text-sm font-medium ${
+              csvFeedback.type === 'ok'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300'
+                : 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300'
+            }`}
+          >
+            {csvFeedback.text}
+          </div>
+        )}
 
         {/* Top POS Row: Barcode Scanner + Keranjang */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -711,6 +829,17 @@ export default function KasirFisikPage() {
                                   className="rounded border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
                                 >
                                   Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteError(null);
+                                    setDeleteTarget(p);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded border border-red-300 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950/40"
+                                >
+                                  <IconTrash className="h-3.5 w-3.5" />
+                                  <span>Hapus</span>
                                 </button>
                               </div>
                             </td>
@@ -1092,6 +1221,56 @@ export default function KasirFisikPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Product Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => {
+          setDeleteTarget(null);
+          setDeleteError(null);
+        }}
+        title={`Hapus ${deleteTarget?.name || 'Produk'}?`}
+        subtitle="Untuk barang yang sudah tidak dijual."
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-3 text-sm">
+          {deleteError && (
+            <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">
+              {deleteError}
+            </div>
+          )}
+          <p className="text-slate-700 dark:text-slate-300">
+            Barang yang belum pernah terjual akan dihapus permanen. Barang yang sudah punya riwayat
+            penjualan hanya diarsipkan (hilang dari kasir dan daftar) supaya nota dan laporan laba
+            lama tetap utuh.
+          </p>
+          {deleteTarget && deleteTarget.stock > 0 && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+              Stok tercatat masih {deleteTarget.stock} pcs.
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteTarget(null);
+                setDeleteError(null);
+              }}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium dark:border-slate-700"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={deleteMutation.isPending}
+              onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
+              className="rounded-lg bg-[#B91C1C] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+            >
+              {deleteMutation.isPending ? 'Menghapus...' : 'Ya, Hapus'}
+            </button>
+          </div>
+        </div>
       </Modal>
 
       {/* Void Sale Modal */}

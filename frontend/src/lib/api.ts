@@ -81,7 +81,9 @@ export async function apiFetch<T>(
   const token = getToken();
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(options.body && !(options.body instanceof FormData)
+      ? { 'Content-Type': 'application/json' }
+      : {}),
     ...(options.headers as Record<string, string> | undefined),
   };
   if (token) {
@@ -146,6 +148,31 @@ export async function downloadExcelReport(from?: string, to?: string) {
   const a = document.createElement('a');
   a.href = url;
   a.download = `Laporan-ShantiBasriCell-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** Unduh file (mis. CSV) dari endpoint API yang butuh token. */
+export async function downloadApiFile(path: string, filename: string) {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: {
+      Accept: 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`Gagal mengunduh file (${res.status})`);
+  }
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();

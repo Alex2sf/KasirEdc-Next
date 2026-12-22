@@ -68,6 +68,7 @@ function TransaksiAgenContent() {
   const [toDate, setToDate] = useState(todayWibInput());
   const [categoryFilter, setCategoryFilter] = useState('');
   const [debtOnly, setDebtOnly] = useState(false);
+  const [accountFilter, setAccountFilter] = useState('');
 
   const [newOpen, setNewOpen] = useState(false);
   const [voidTarget, setVoidTarget] = useState<AgentTransaction | null>(null);
@@ -85,6 +86,7 @@ function TransaksiAgenContent() {
   const [sourceAccountId, setSourceAccountId] = useState('');
   const [paymentAccountId, setPaymentAccountId] = useState('');
   const [nominalStr, setNominalStr] = useState('');
+  const [totalBayarStr, setTotalBayarStr] = useState('');
   const [adminBankStr, setAdminBankStr] = useState('0');
   const [adminAgentStr, setAdminAgentStr] = useState('0');
   const [feeUnlocked, setFeeUnlocked] = useState(false);
@@ -150,6 +152,8 @@ function TransaksiAgenContent() {
 
   useEffect(() => {
     if (!newOpen || !serviceId) return;
+    // PPOB memakai input modal & total bayar, tidak ada tarif admin otomatis.
+    if (catalogsQuery.data?.find((c) => c.id === serviceId)?.category === 'PPOB') return;
     if (parsedNominal <= 0) {
       const cat = catalogsQuery.data?.find((c) => c.id === serviceId);
       if (cat && !feeUnlocked) {
@@ -192,6 +196,7 @@ function TransaksiAgenContent() {
       queryClient.invalidateQueries({ queryKey: ['cash-accounts'] });
       setNewOpen(false);
       setNominalStr('');
+      setTotalBayarStr('');
       setCustomerName('');
       setReferenceNo('');
       setNotes('');
@@ -245,13 +250,23 @@ function TransaksiAgenContent() {
   const selectedCatalog = catalogsQuery.data?.find((c) => c.id === serviceId);
   const adminBank = parseInt(adminBankStr || '0', 10) || 0;
   const adminAgent = parseInt(adminAgentStr || '0', 10) || 0;
-  const grossFee = adminBank + adminAgent;
   const isTarik = selectedCatalog?.category === 'TARIK_TUNAI';
+  const isPpob = selectedCatalog?.category === 'PPOB';
+  // Hanya Setor/Transfer/Top Up E-Wallet yang punya admin bank; admin bank dipotong dari profit.
+  const usesBankAdmin = !isTarik && !isPpob;
+  const totalBayar = parseInt(totalBayarStr.replace(/\D/g, '') || '0', 10);
   const customerPreview = isTarik
     ? withdrawFeeMode === 'DEDUCT_FROM_CASH'
-      ? Math.max(0, parsedNominal - grossFee)
+      ? Math.max(0, parsedNominal - adminAgent)
       : parsedNominal
-    : parsedNominal + grossFee;
+    : isPpob
+      ? totalBayar
+      : parsedNominal + adminAgent;
+  const profitPreview = isPpob
+    ? totalBayar - parsedNominal
+    : usesBankAdmin
+      ? adminAgent - adminBank
+      : adminAgent;
 
   const canEditFee = canDirectCustomFee || feeUnlocked;
 
@@ -259,7 +274,15 @@ function TransaksiAgenContent() {
     e.preventDefault();
     setFormError(null);
     if (!serviceId || !sourceAccountId || parsedNominal <= 0) {
-      setFormError('Layanan, akun sumber, dan nominal wajib diisi.');
+      setFormError(
+        isPpob
+          ? 'Layanan, akun sumber, dan modal wajib diisi.'
+          : 'Layanan, akun sumber, dan nominal wajib diisi.',
+      );
+      return;
+    }
+    if (isPpob && totalBayar < parsedNominal) {
+      setFormError('Total bayar tidak boleh lebih kecil dari modal.');
       return;
     }
     if (isDebt && !customerName.trim()) {
@@ -272,9 +295,10 @@ function TransaksiAgenContent() {
       sourceAccountId,
       paymentAccountId: paymentAccountId || undefined,
       nominal: parsedNominal,
-      adminBank,
-      adminAgent,
-      ownerPin: feeUnlocked && !canDirectCustomFee ? ownerPin : undefined,
+      adminBank: usesBankAdmin ? adminBank : 0,
+      // PPOB: nominal = modal, adminAgent = total bayar - modal (profit)
+      adminAgent: isPpob ? totalBayar - parsedNominal : adminAgent,
+      ownerPin: !isPpob && feeUnlocked && !canDirectCustomFee ? ownerPin : undefined,
       withdrawFeeMode: isTarik ? withdrawFeeMode : undefined,
       isDebt,
       customerName: customerName.trim() || undefined,
@@ -302,7 +326,26 @@ function TransaksiAgenContent() {
     }
   };
 
-  const completedList = (txQuery.data || []).filter((t) => t.status === 'COMPLETED');
+  // Kategori per bank/provider: hanya akun sumber yang muncul di transaksi pada rentang tanggal terpilih.
+  const accountGroups = (() => {
+    const map = new Map<string, { id: string; name: string; count: number }>();
+    for (const t of txQuery.data || []) {
+      if (!t.sourceAccount) continue;
+      const g = map.get(t.sourceAccount.id) || {
+        id: t.sourceAccount.id,
+        name: t.sourceAccount.name,
+        count: 0,
+      };
+      g.count += 1;
+      map.set(t.sourceAccount.id, g);
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  })();
+  const activeAccountId = accountGroups.some((g) => g.id === accountFilter) ? accountFilter : '';
+  const visibleTx = (txQuery.data || []).filter(
+    (t) => !activeAccountId || t.sourceAccount?.id === activeAccountId,
+  );
+  const completedList = visibleTx.filter((t) => t.status === 'COMPLETED');
   const sumByCategory = (cat: string) =>
     completedList
       .filter((t) => t.serviceCategory === cat)
@@ -412,6 +455,43 @@ function TransaksiAgenContent() {
           </label>
         </div>
 
+        {/* Kategori per Bank / Provider */}
+        {accountGroups.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Bank / Provider:
+            </span>
+            {[{ id: '', name: 'Semua', count: txQuery.data?.length ?? 0 }, ...accountGroups].map(
+              (g) => {
+                const active = activeAccountId === g.id;
+                return (
+                  <button
+                    key={g.id || 'all'}
+                    type="button"
+                    onClick={() => setAccountFilter(g.id)}
+                    className={`inline-flex min-h-[36px] items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-semibold ${
+                      active
+                        ? 'border-[#0F4C81] bg-[#0F4C81] text-white dark:border-blue-600 dark:bg-blue-600'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>{g.name}</span>
+                    <span
+                      className={`rounded-full px-1.5 text-xs ${
+                        active
+                          ? 'bg-white/20'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {g.count}
+                    </span>
+                  </button>
+                );
+              },
+            )}
+          </div>
+        )}
+
         {/* Table */}
         {txQuery.isLoading && <LoadingState label="Memuat riwayat transaksi..." />}
         {txQuery.isError && (
@@ -456,7 +536,7 @@ function TransaksiAgenContent() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {txQuery.data.map((tx) => (
+                {visibleTx.map((tx) => (
                   <tr
                     key={tx.id}
                     className={
@@ -546,7 +626,11 @@ function TransaksiAgenContent() {
         open={newOpen}
         onClose={() => setNewOpen(false)}
         title="Transaksi Agen Baru"
-        subtitle="Pilih layanan, akun sumber, dan nominal. Tarif admin terisi otomatis."
+        subtitle={
+          isPpob
+            ? 'Isi modal dan total bayar pelanggan. Profit dihitung otomatis.'
+            : 'Pilih layanan, akun sumber, dan nominal. Tarif admin terisi otomatis.'
+        }
       >
         <form onSubmit={handleSubmitNew} className="space-y-4">
           {formError && (
@@ -599,7 +683,7 @@ function TransaksiAgenContent() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Nominal Transaksi (Rp)
+                {isPpob ? 'Modal (Rp)' : 'Nominal Transaksi (Rp)'}
               </label>
               <input
                 type="number"
@@ -607,10 +691,26 @@ function TransaksiAgenContent() {
                 autoFocus
                 value={nominalStr}
                 onChange={(e) => setNominalStr(e.target.value)}
-                placeholder="Contoh: 200000"
+                placeholder={isPpob ? 'Contoh: 5025' : 'Contoh: 200000'}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base font-semibold dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
+
+            {isPpob && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Total Bayar Pelanggan (Rp)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={totalBayarStr}
+                  onChange={(e) => setTotalBayarStr(e.target.value)}
+                  placeholder="Contoh: 8000"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base font-semibold dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+            )}
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -658,7 +758,8 @@ function TransaksiAgenContent() {
             </div>
           )}
 
-          {/* Auto-Tier Admin Fields */}
+          {/* Auto-Tier Admin Fields (tidak dipakai PPOB: modal & total bayar diisi langsung) */}
+          {!isPpob && (
           <div className="rounded-lg border border-slate-200 p-3.5 dark:border-slate-700">
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -680,10 +781,11 @@ function TransaksiAgenContent() {
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className={`grid gap-3 ${usesBankAdmin ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {usesBankAdmin && (
               <div>
                 <label className="mb-1 block text-xs text-slate-600 dark:text-slate-400">
-                  Admin Bank / Modal (Rp)
+                  Admin Bank / Potongan (Rp)
                 </label>
                 <input
                   type="number"
@@ -698,6 +800,7 @@ function TransaksiAgenContent() {
                   }`}
                 />
               </div>
+              )}
               <div>
                 <label className="mb-1 block text-xs text-slate-600 dark:text-slate-400">
                   Admin Agen / Profit (Rp)
@@ -717,6 +820,7 @@ function TransaksiAgenContent() {
               </div>
             </div>
           </div>
+          )}
 
           {/* Live Calculation Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm dark:border-emerald-900 dark:bg-emerald-950/40">
@@ -730,8 +834,14 @@ function TransaksiAgenContent() {
             </div>
             <div>
               <span className="text-slate-700 dark:text-slate-300">Profit bersih: </span>
-              <strong className="money-val text-[#15803D] dark:text-emerald-400">
-                {formatRupiah(adminAgent)}
+              <strong
+                className={`money-val ${
+                  profitPreview < 0
+                    ? 'text-[#B91C1C] dark:text-red-400'
+                    : 'text-[#15803D] dark:text-emerald-400'
+                }`}
+              >
+                {formatRupiah(profitPreview)}
               </strong>
             </div>
           </div>
