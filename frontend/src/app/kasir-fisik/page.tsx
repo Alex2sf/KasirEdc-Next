@@ -22,6 +22,8 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/StateViews';
 import { apiFetch, downloadApiFile, getStoredUser, userCan } from '@/lib/api';
 import { formatDateTimeWib, formatRupiah } from '@/lib/format';
 
+type PriceType = 'RETAIL' | 'WHOLESALE';
+
 interface Product {
   id: string;
   barcode: string | null;
@@ -29,6 +31,8 @@ interface Product {
   category: string;
   hpp: number;
   sellPrice: number;
+  wholesalePrice: number;
+  wholesaleMinQty: number;
   stock: number;
   minStock: number;
 }
@@ -53,7 +57,7 @@ interface PhysicalSale {
   status: 'COMPLETED' | 'VOID';
   soldAt: string;
   paymentAccount?: { name: string } | null;
-  items?: Array<{ id: string; productName: string; qty: number; sellPrice: number; subtotal: number }>;
+  items?: Array<{ id: string; productName: string; qty: number; priceType: PriceType; sellPrice: number; subtotal: number }>;
 }
 
 interface StockMovement {
@@ -71,6 +75,27 @@ interface StockMovement {
 interface CartItem {
   product: Product;
   qty: number;
+  /** Kasir memilih eceran walau jumlahnya sudah cukup untuk grosir. */
+  forceRetail?: boolean;
+}
+
+// Aturan yang sama dengan Product::hasWholesale() di backend.
+function hasWholesale(p: Product): boolean {
+  return p.wholesalePrice > 0 && p.wholesaleMinQty > 0 && p.wholesalePrice < p.sellPrice;
+}
+
+function canUseWholesale(item: CartItem): boolean {
+  return hasWholesale(item.product) && item.qty >= item.product.wholesaleMinQty;
+}
+
+function cartPriceType(item: CartItem): PriceType {
+  return canUseWholesale(item) && !item.forceRetail ? 'WHOLESALE' : 'RETAIL';
+}
+
+function cartUnitPrice(item: CartItem): number {
+  return cartPriceType(item) === 'WHOLESALE'
+    ? item.product.wholesalePrice
+    : item.product.sellPrice;
 }
 
 export default function KasirFisikPage() {
@@ -97,6 +122,8 @@ export default function KasirFisikPage() {
   const [pCategory, setPCategory] = useState('Umum');
   const [pHpp, setPHpp] = useState('');
   const [pSell, setPSell] = useState('');
+  const [pWholesale, setPWholesale] = useState('');
+  const [pWholesaleMin, setPWholesaleMin] = useState('');
   const [pStock, setPStock] = useState('0');
   const [pMinStock, setPMinStock] = useState('5');
 
@@ -198,7 +225,11 @@ export default function KasirFisikPage() {
       apiFetch('/physical-sales', {
         method: 'POST',
         body: JSON.stringify({
-          items: cart.map((c) => ({ productId: c.product.id, qty: c.qty })),
+          items: cart.map((c) => ({
+            productId: c.product.id,
+            qty: c.qty,
+            priceType: cartPriceType(c),
+          })),
           paymentAccountId: isDebt ? undefined : paymentAccountId,
           isDebt,
           customerName: customerName.trim() || undefined,
@@ -232,6 +263,8 @@ export default function KasirFisikPage() {
         category: pCategory.trim() || 'Umum',
         hpp: parseInt(pHpp || '0', 10),
         sellPrice: parseInt(pSell || '0', 10),
+        wholesalePrice: parseInt(pWholesale || '0', 10),
+        wholesaleMinQty: parseInt(pWholesaleMin || '0', 10),
         minStock: parseInt(pMinStock || '5', 10),
       };
       if (editingProduct) {
@@ -259,7 +292,7 @@ export default function KasirFisikPage() {
     mutationFn: (file: File) => {
       const form = new FormData();
       form.append('file', file);
-      return apiFetch<{ created: number; updated: number }>('/products-csv/import', {
+      return apiFetch<{ created: number; updated: number; warnings: string[] }>('/products-csv/import', {
         method: 'POST',
         body: form,
       });
@@ -269,7 +302,9 @@ export default function KasirFisikPage() {
       queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
       setCsvFeedback({
         type: 'ok',
-        text: `Impor berhasil: ${res.created} barang baru, ${res.updated} barang diperbarui.`,
+        text: `Impor berhasil: ${res.created} barang baru, ${res.updated} barang diperbarui.${
+          res.warnings?.length ? ` Perlu dicek: ${res.warnings.join('; ')}` : ''
+        }`,
       });
     },
     onError: (err: unknown) => {
@@ -378,9 +413,9 @@ export default function KasirFisikPage() {
     },
   });
 
-  const cartTotal = cart.reduce((s, c) => s + c.product.sellPrice * c.qty, 0);
+  const cartTotal = cart.reduce((s, c) => s + cartUnitPrice(c) * c.qty, 0);
   const cartProfit = cart.reduce(
-    (s, c) => s + (c.product.sellPrice - c.product.hpp) * c.qty,
+    (s, c) => s + (cartUnitPrice(c) - c.product.hpp) * c.qty,
     0,
   );
 
@@ -391,6 +426,8 @@ export default function KasirFisikPage() {
     setPCategory('Umum');
     setPHpp('');
     setPSell('');
+    setPWholesale('');
+    setPWholesaleMin('');
     setPStock('0');
     setPMinStock('5');
     setProductModalOpen(true);
@@ -403,6 +440,8 @@ export default function KasirFisikPage() {
     setPCategory(p.category);
     setPHpp(String(p.hpp));
     setPSell(String(p.sellPrice));
+    setPWholesale(p.wholesalePrice ? String(p.wholesalePrice) : '');
+    setPWholesaleMin(p.wholesalePrice && p.wholesaleMinQty ? String(p.wholesaleMinQty) : '');
     setPMinStock(String(p.minStock));
     setProductModalOpen(true);
   };
@@ -556,6 +595,11 @@ export default function KasirFisikPage() {
                       Stok {p.stock}
                     </span>
                   </div>
+                  {hasWholesale(p) && (
+                    <div className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                      Grosir {formatRupiah(p.wholesalePrice)} (min {p.wholesaleMinQty})
+                    </div>
+                  )}
                 </button>
               ))}
             </div>
@@ -595,8 +639,49 @@ export default function KasirFisikPage() {
                           {item.product.name}
                         </div>
                         <div className="money-val text-xs text-slate-500 dark:text-slate-400">
-                          {formatRupiah(item.product.sellPrice)} x {item.qty}
+                          {formatRupiah(cartUnitPrice(item))} x {item.qty}
                         </div>
+                        {canUseWholesale(item) ? (
+                          <div
+                            role="group"
+                            aria-label={`Pilihan harga ${item.product.name}`}
+                            className="mt-1 inline-flex overflow-hidden rounded border border-slate-300 text-xs font-semibold dark:border-slate-700"
+                          >
+                            {(['RETAIL', 'WHOLESALE'] as const).map((type) => {
+                              const active = cartPriceType(item) === type;
+                              return (
+                                <button
+                                  key={type}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() =>
+                                    setCart((prev) =>
+                                      prev.map((c) =>
+                                        c.product.id === item.product.id
+                                          ? { ...c, forceRetail: type === 'RETAIL' }
+                                          : c,
+                                      ),
+                                    )
+                                  }
+                                  className={`px-2.5 py-1.5 ${
+                                    active
+                                      ? 'bg-[#0F4C81] text-white dark:bg-blue-600'
+                                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                                  }`}
+                                >
+                                  {type === 'RETAIL' ? 'Eceran' : 'Grosir'}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          hasWholesale(item.product) && (
+                            <div className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                              Beli {item.product.wholesaleMinQty}+ dapat grosir{' '}
+                              {formatRupiah(item.product.wholesalePrice)}
+                            </div>
+                          )
+                        )}
                       </div>
                       <div className="flex items-center gap-1">
                         <button
@@ -780,6 +865,11 @@ export default function KasirFisikPage() {
                           </td>
                           <td className="money-val px-4 py-3 text-right font-semibold">
                             {formatRupiah(p.sellPrice)}
+                            {hasWholesale(p) && (
+                              <div className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                                Grosir {formatRupiah(p.wholesalePrice)} (min {p.wholesaleMinQty})
+                              </div>
+                            )}
                           </td>
                           <td className="money-val px-4 py-3 text-right font-semibold text-[#15803D] dark:text-emerald-400">
                             {formatRupiah(p.sellPrice - p.hpp)}
@@ -886,7 +976,7 @@ export default function KasirFisikPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-xs">
-                        {(s.items || []).map((i) => `${i.productName} (${i.qty})`).join(', ')}
+                        {(s.items || []).map((i) => `${i.productName} (${i.qty}${i.priceType === 'WHOLESALE' ? ', grosir' : ''})`).join(', ')}
                         {s.customerName ? ` | ${s.customerName}` : ''}
                       </td>
                       <td className="money-val px-4 py-3 text-right font-semibold">
@@ -1057,6 +1147,31 @@ export default function KasirFisikPage() {
                 min={0}
                 value={pSell}
                 onChange={(e) => setPSell(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Harga Grosir (Opsional)</label>
+              <input
+                type="number"
+                min={0}
+                max={pSell ? Math.max(0, parseInt(pSell, 10) - 1) : undefined}
+                required={Number(pWholesaleMin) > 0}
+                value={pWholesale}
+                onChange={(e) => setPWholesale(e.target.value)}
+                placeholder="Contoh: 33000"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Minimal Beli Grosir</label>
+              <input
+                type="number"
+                min={Number(pWholesale) > 0 ? 1 : 0}
+                required={Number(pWholesale) > 0}
+                value={pWholesaleMin}
+                onChange={(e) => setPWholesaleMin(e.target.value)}
+                placeholder="Contoh: 3"
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
