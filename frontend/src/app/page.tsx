@@ -68,6 +68,7 @@ interface DashboardSummary {
       txCount: number;
     };
   };
+  operationalExpense?: { today: number; month: number };
   dailyChart: Array<{
     date: string;
     agentProfit: number;
@@ -282,6 +283,33 @@ export default function DashboardPage() {
                 />
               </div>
             </section>
+
+            {data.operationalExpense && (
+              <section className="space-y-3">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                  Profit Toko Setelah Biaya Operasional
+                </h2>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <KpiPairCard
+                    label="Total Profit (Agen + Barang)"
+                    today={formatRupiah(data.agentStats.today.netProfit + data.physicalStats.today.netProfit)}
+                    month={formatRupiah(data.agentStats.month.netProfit + data.physicalStats.month.netProfit)}
+                  />
+                  <KpiPairCard
+                    label="Biaya Operasional"
+                    today={formatRupiah(data.operationalExpense.today)}
+                    month={formatRupiah(data.operationalExpense.month)}
+                    tone="danger"
+                  />
+                  <KpiPairCard
+                    label="Profit Bersih Toko"
+                    today={formatRupiah(data.agentStats.today.netProfit + data.physicalStats.today.netProfit - data.operationalExpense.today)}
+                    month={formatRupiah(data.agentStats.month.netProfit + data.physicalStats.month.netProfit - data.operationalExpense.month)}
+                    tone="profit"
+                  />
+                </div>
+              </section>
+            )}
 
             {/* Section 4: Grafik Arus Kas & Profit 14 Hari */}
             <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">

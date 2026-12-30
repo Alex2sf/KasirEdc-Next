@@ -28,7 +28,7 @@ interface ServiceCatalog {
   id: string;
   code: string;
   name: string;
-  category: 'TRANSFER_SETOR' | 'TARIK_TUNAI' | 'PPOB';
+  category: 'TRANSFER_SETOR' | 'TARIK_TUNAI' | 'PPOB' | 'FEE';
   defaultAdminBank: number;
   defaultAdminAgent: number;
 }
@@ -36,7 +36,7 @@ interface ServiceCatalog {
 interface AgentTransaction {
   id: string;
   invoiceNo: string;
-  serviceCategory: 'TRANSFER_SETOR' | 'TARIK_TUNAI' | 'PPOB';
+  serviceCategory: 'TRANSFER_SETOR' | 'TARIK_TUNAI' | 'PPOB' | 'FEE';
   nominal: number;
   adminBank: number;
   adminAgent: number;
@@ -47,15 +47,16 @@ interface AgentTransaction {
   isCustomFee: boolean;
   isDebt: boolean;
   debtPaid: boolean;
+  cashPending: boolean;
   customerName: string | null;
   referenceNo: string | null;
   notes: string | null;
   status: 'COMPLETED' | 'VOID';
   voidReason: string | null;
   transactedAt: string;
-  serviceCatalog?: { id: string; name: string; category: string };
-  sourceAccount?: { id: string; name: string };
-  paymentAccount?: { id: string; name: string } | null;
+  serviceCatalog?: { id: string; code: string; name: string; category: string };
+  sourceAccount?: { id: string; name: string; type: string };
+  paymentAccount?: { id: string; name: string; type: string } | null;
   creator?: { id: string; name: string };
 }
 
@@ -68,6 +69,7 @@ function TransaksiAgenContent() {
   const [toDate, setToDate] = useState(todayWibInput());
   const [categoryFilter, setCategoryFilter] = useState('');
   const [debtOnly, setDebtOnly] = useState(false);
+  const [cashPendingOnly, setCashPendingOnly] = useState(false);
   const [accountFilter, setAccountFilter] = useState('');
 
   const [newOpen, setNewOpen] = useState(false);
@@ -97,6 +99,7 @@ function TransaksiAgenContent() {
     'DEDUCT_FROM_CASH' | 'SEPARATE_CASH'
   >('DEDUCT_FROM_CASH');
   const [isDebt, setIsDebt] = useState(false);
+  const [cashPending, setCashPending] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [referenceNo, setReferenceNo] = useState('');
   const [notes, setNotes] = useState('');
@@ -119,12 +122,15 @@ function TransaksiAgenContent() {
   });
 
   const txQuery = useQuery({
-    queryKey: ['agent-transactions', fromDate, toDate, categoryFilter, debtOnly],
+    queryKey: ['agent-transactions', fromDate, toDate, categoryFilter, debtOnly, cashPendingOnly],
     queryFn: () => {
       const params = new URLSearchParams();
-      if (fromDate) params.set('from', fromDate);
-      if (toDate) params.set('to', toDate);
-      if (categoryFilter) params.set('category', categoryFilter);
+      // Cash yang belum diambil ditampilkan dari semua tanggal.
+      if (cashPendingOnly) params.set('cashPendingOnly', 'true');
+      if (fromDate && !cashPendingOnly) params.set('from', fromDate);
+      if (toDate && !cashPendingOnly) params.set('to', toDate);
+      // E-Wallet bukan kategori di server, disaring di sini.
+      if (categoryFilter && categoryFilter !== 'EWALLET') params.set('category', categoryFilter);
       if (debtOnly) params.set('debtOnly', 'true');
       return apiFetch<AgentTransaction[]>(`/agent-transactions?${params.toString()}`);
     },
@@ -153,7 +159,8 @@ function TransaksiAgenContent() {
   useEffect(() => {
     if (!newOpen || !serviceId) return;
     // PPOB memakai input modal & total bayar, tidak ada tarif admin otomatis.
-    if (catalogsQuery.data?.find((c) => c.id === serviceId)?.category === 'PPOB') return;
+    const category = catalogsQuery.data?.find((c) => c.id === serviceId)?.category;
+    if (category === 'PPOB' || category === 'FEE') return;
     if (parsedNominal <= 0) {
       const cat = catalogsQuery.data?.find((c) => c.id === serviceId);
       if (cat && !feeUnlocked) {
@@ -201,6 +208,7 @@ function TransaksiAgenContent() {
       setReferenceNo('');
       setNotes('');
       setIsDebt(false);
+      setCashPending(false);
       setFeeUnlocked(false);
       setOwnerPin('');
       setFormError(null);
@@ -247,22 +255,41 @@ function TransaksiAgenContent() {
     },
   });
 
+  const handOverMutation = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch(`/agent-transactions/${id}/hand-over-cash`, { method: 'POST' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['agent-transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['cash-accounts'] });
+    },
+    onError: (err: unknown) => {
+      window.alert(err instanceof Error ? err.message : 'Gagal menandai cash diambil');
+    },
+  });
+
   const selectedCatalog = catalogsQuery.data?.find((c) => c.id === serviceId);
   const adminBank = parseInt(adminBankStr || '0', 10) || 0;
   const adminAgent = parseInt(adminAgentStr || '0', 10) || 0;
   const isTarik = selectedCatalog?.category === 'TARIK_TUNAI';
   const isPpob = selectedCatalog?.category === 'PPOB';
+  // Fee BRILink / Jasa Transfer: hanya nominal, akun penerima, dan keterangan.
+  const isFee = selectedCatalog?.category === 'FEE';
   // Hanya Setor/Transfer/Top Up E-Wallet yang punya admin bank; admin bank dipotong dari profit.
-  const usesBankAdmin = !isTarik && !isPpob;
+  const usesBankAdmin = !isTarik && !isPpob && !isFee;
   const totalBayar = parseInt(totalBayarStr.replace(/\D/g, '') || '0', 10);
-  const customerPreview = isTarik
+  const customerPreview = isFee
+    ? parsedNominal
+    : isTarik
     ? withdrawFeeMode === 'DEDUCT_FROM_CASH'
       ? Math.max(0, parsedNominal - adminAgent)
       : parsedNominal
     : isPpob
       ? totalBayar
       : parsedNominal + adminAgent;
-  const profitPreview = isPpob
+  const profitPreview = isFee
+    ? parsedNominal
+    : isPpob
     ? totalBayar - parsedNominal
     : usesBankAdmin
       ? adminAgent - adminBank
@@ -273,6 +300,19 @@ function TransaksiAgenContent() {
   const handleSubmitNew = (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (isFee) {
+      if (parsedNominal <= 0) {
+        setFormError('Nominal wajib diisi.');
+        return;
+      }
+      createMutation.mutate({
+        serviceCatalogId: serviceId,
+        paymentAccountId: paymentAccountId || undefined,
+        nominal: parsedNominal,
+        notes: notes.trim() || undefined,
+      });
+      return;
+    }
     if (!serviceId || !sourceAccountId || parsedNominal <= 0) {
       setFormError(
         isPpob
@@ -283,6 +323,10 @@ function TransaksiAgenContent() {
     }
     if (isPpob && totalBayar < parsedNominal) {
       setFormError('Total bayar tidak boleh lebih kecil dari modal.');
+      return;
+    }
+    if (isTarik && cashPending && !customerName.trim()) {
+      setFormError('Nama pelanggan wajib diisi jika cash belum diambil.');
       return;
     }
     if (isDebt && !customerName.trim()) {
@@ -301,6 +345,7 @@ function TransaksiAgenContent() {
       ownerPin: !isPpob && feeUnlocked && !canDirectCustomFee ? ownerPin : undefined,
       withdrawFeeMode: isTarik ? withdrawFeeMode : undefined,
       isDebt,
+      cashPending: isTarik ? cashPending : undefined,
       customerName: customerName.trim() || undefined,
       referenceNo: referenceNo.trim() || undefined,
       notes: notes.trim() || undefined,
@@ -326,24 +371,28 @@ function TransaksiAgenContent() {
     }
   };
 
+  // Fee / jasa tidak punya akun sumber, jadi ikut akun penerimanya.
+  const accountOf = (t: AgentTransaction) => t.sourceAccount || t.paymentAccount;
+
   // Kategori per bank/provider: hanya akun sumber yang muncul di transaksi pada rentang tanggal terpilih.
   const accountGroups = (() => {
     const map = new Map<string, { id: string; name: string; count: number }>();
     for (const t of txQuery.data || []) {
-      if (!t.sourceAccount) continue;
-      const g = map.get(t.sourceAccount.id) || {
-        id: t.sourceAccount.id,
-        name: t.sourceAccount.name,
-        count: 0,
-      };
+      const account = accountOf(t);
+      if (!account) continue;
+      const g = map.get(account.id) || { id: account.id, name: account.name, count: 0 };
       g.count += 1;
-      map.set(t.sourceAccount.id, g);
+      map.set(account.id, g);
     }
     return Array.from(map.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   })();
-  const activeAccountId = accountGroups.some((g) => g.id === accountFilter) ? accountFilter : '';
+  const bankAccounts = (accountsQuery.data || []).filter((a) => a.type !== 'CASH');
   const visibleTx = (txQuery.data || []).filter(
-    (t) => !activeAccountId || t.sourceAccount?.id === activeAccountId,
+    (t) =>
+      (!accountFilter || accountOf(t)?.id === accountFilter) &&
+      (categoryFilter !== 'EWALLET' ||
+        t.serviceCatalog?.code === 'TOPUP_EWALLET' ||
+        accountOf(t)?.type === 'EWALLET'),
   );
   const completedList = visibleTx.filter((t) => t.status === 'COMPLETED');
   const sumByCategory = (cat: string) =>
@@ -361,6 +410,7 @@ function TransaksiAgenContent() {
   const sSetor = sumByCategory('TRANSFER_SETOR');
   const sTarik = sumByCategory('TARIK_TUNAI');
   const sPpob = sumByCategory('PPOB');
+  const sFee = sumByCategory('FEE');
 
   return (
     <AppShell>
@@ -399,10 +449,11 @@ function TransaksiAgenContent() {
         </div>
 
         {/* Summary Strip */}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
           <CategorySummaryCard title="Setor & Transfer Bank" data={sSetor} />
           <CategorySummaryCard title="Tarik Tunai" data={sTarik} />
           <CategorySummaryCard title="Pulsa, Token & PPOB" data={sPpob} />
+          <CategorySummaryCard title="Fee & Jasa Transfer" data={sFee} />
         </div>
 
         {/* Filter Bar */}
@@ -434,14 +485,28 @@ function TransaksiAgenContent() {
               Kategori
             </label>
             <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
+              value={categoryFilter || (accountFilter ? `acc:${accountFilter}` : '')}
+              onChange={(e) => {
+                const value = e.target.value;
+                const isAccount = value.startsWith('acc:');
+                setAccountFilter(isAccount ? value.slice(4) : '');
+                setCategoryFilter(isAccount ? '' : value);
+              }}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
             >
               <option value="">Semua Kategori</option>
               <option value="TRANSFER_SETOR">Setor & Transfer</option>
               <option value="TARIK_TUNAI">Tarik Tunai</option>
               <option value="PPOB">PPOB / Pulsa / Token</option>
+              <option value="FEE">Fee & Jasa Transfer</option>
+              <option value="EWALLET">E-Wallet</option>
+              <optgroup label="Bank / Provider">
+                {bankAccounts.map((a) => (
+                  <option key={a.id} value={`acc:${a.id}`}>
+                    {a.name}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </div>
           <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium dark:border-slate-700">
@@ -453,6 +518,15 @@ function TransaksiAgenContent() {
             />
             <span>Hutang Belum Lunas Saja</span>
           </label>
+          <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium dark:border-slate-700">
+            <input
+              type="checkbox"
+              checked={cashPendingOnly}
+              onChange={(e) => setCashPendingOnly(e.target.checked)}
+              className="h-4 w-4 accent-[#0F4C81]"
+            />
+            <span>Cash Belum Diambil (semua tanggal)</span>
+          </label>
         </div>
 
         {/* Kategori per Bank / Provider */}
@@ -463,7 +537,7 @@ function TransaksiAgenContent() {
             </span>
             {[{ id: '', name: 'Semua', count: txQuery.data?.length ?? 0 }, ...accountGroups].map(
               (g) => {
-                const active = activeAccountId === g.id;
+                const active = accountFilter === g.id;
                 return (
                   <button
                     key={g.id || 'all'}
@@ -536,6 +610,13 @@ function TransaksiAgenContent() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {visibleTx.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-6 text-center text-slate-500 dark:text-slate-400">
+                      Tidak ada transaksi untuk kategori ini.
+                    </td>
+                  </tr>
+                )}
                 {visibleTx.map((tx) => (
                   <tr
                     key={tx.id}
@@ -558,12 +639,14 @@ function TransaksiAgenContent() {
                         {tx.serviceCatalog?.name || tx.serviceCategory}
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400">
-                        Sumber: {tx.sourceAccount?.name || '-'}
+                        {tx.serviceCategory === 'FEE'
+                          ? `Masuk: ${tx.paymentAccount?.name || '-'}${tx.notes ? ` | ${tx.notes}` : ''}`
+                          : `Sumber: ${tx.sourceAccount?.name || '-'}`}
                         {tx.customerName ? ` | Pelanggan: ${tx.customerName}` : ''}
                       </div>
                     </td>
                     <td className="money-val px-4 py-3 text-right font-semibold">
-                      {formatRupiah(tx.nominal)}
+                      {tx.serviceCategory === 'FEE' ? '-' : formatRupiah(tx.nominal)}
                     </td>
                     <td className="money-val px-4 py-3 text-right text-slate-600 dark:text-slate-300">
                       {formatRupiah(tx.adminBank)}
@@ -575,6 +658,11 @@ function TransaksiAgenContent() {
                       {formatRupiah(tx.customerTotal)}
                     </td>
                     <td className="px-4 py-3">
+                      {tx.status === 'COMPLETED' && tx.cashPending && (
+                        <span className="mb-1 mr-1 inline-flex rounded bg-orange-100 px-2 py-0.5 text-xs font-semibold text-orange-800 dark:bg-orange-950 dark:text-orange-300">
+                          Cash belum diambil
+                        </span>
+                      )}
                       {tx.status === 'VOID' ? (
                         <span className="inline-flex rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800 dark:bg-red-950 dark:text-red-300">
                           VOID
@@ -592,6 +680,21 @@ function TransaksiAgenContent() {
                     <td className="px-4 py-3 text-right">
                       {tx.status === 'COMPLETED' && (
                         <div className="inline-flex items-center gap-1.5">
+                          {tx.cashPending && (
+                            <button
+                              type="button"
+                              disabled={handOverMutation.isPending}
+                              onClick={() => {
+                                if (window.confirm(`Cash ${tx.invoiceNo} sudah diserahkan ke ${tx.customerName || 'pelanggan'}?`)) {
+                                  handOverMutation.mutate(tx.id);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md bg-amber-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
+                            >
+                              <IconCheck className="h-3.5 w-3.5" />
+                              <span>Sudah Diambil</span>
+                            </button>
+                          )}
                           {tx.isDebt && !tx.debtPaid && (
                             <button
                               type="button"
@@ -627,7 +730,9 @@ function TransaksiAgenContent() {
         onClose={() => setNewOpen(false)}
         title="Transaksi Agen Baru"
         subtitle={
-          isPpob
+          isFee
+            ? 'Isi nominal dan akun penerima. Seluruh nominal masuk profit.'
+            : isPpob
             ? 'Isi modal dan total bayar pelanggan. Profit dihitung otomatis.'
             : 'Pilih layanan, akun sumber, dan nominal. Tarif admin terisi otomatis.'
         }
@@ -660,6 +765,7 @@ function TransaksiAgenContent() {
               </select>
             </div>
 
+            {!isFee && (
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Mesin EDC / Akun Bank / Provider
@@ -678,12 +784,13 @@ function TransaksiAgenContent() {
                   ))}
               </select>
             </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                {isPpob ? 'Modal (Rp)' : 'Nominal Transaksi (Rp)'}
+                {isFee ? 'Nominal (Rp)' : isPpob ? 'Modal (Rp)' : 'Nominal Transaksi (Rp)'}
               </label>
               <input
                 type="number"
@@ -755,11 +862,20 @@ function TransaksiAgenContent() {
                   <span>Admin dibayar tunai terpisah</span>
                 </label>
               </div>
+              <label className="mt-3 flex cursor-pointer items-center gap-2 border-t border-slate-200 pt-3 text-sm font-medium dark:border-slate-700">
+                <input
+                  type="checkbox"
+                  checked={cashPending}
+                  onChange={(e) => setCashPending(e.target.checked)}
+                  className="h-4 w-4 accent-[#B45309]"
+                />
+                <span>Cash belum diambil pelanggan (isi nama pelanggan)</span>
+              </label>
             </div>
           )}
 
           {/* Auto-Tier Admin Fields (tidak dipakai PPOB: modal & total bayar diisi langsung) */}
-          {!isPpob && (
+          {!isPpob && !isFee && (
           <div className="rounded-lg border border-slate-200 p-3.5 dark:border-slate-700">
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -848,6 +964,8 @@ function TransaksiAgenContent() {
 
           {/* Optional Debt & Notes */}
           <div className="space-y-3">
+            {!isFee && (
+            <>
             <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
               <input
                 type="checkbox"
@@ -863,7 +981,11 @@ function TransaksiAgenContent() {
                 type="text"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
-                placeholder={isDebt ? 'Nama pelanggan (Wajib)' : 'Nama pelanggan (Opsional)'}
+                placeholder={
+                  isDebt || (isTarik && cashPending)
+                    ? 'Nama pelanggan (Wajib)'
+                    : 'Nama pelanggan (Opsional)'
+                }
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
               />
               <input
@@ -874,12 +996,14 @@ function TransaksiAgenContent() {
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
+            </>
+            )}
 
             <input
               type="text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Catatan tambahan (opsional)"
+              placeholder={isFee ? 'Keterangan (opsional)' : 'Catatan tambahan (opsional)'}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
             />
           </div>

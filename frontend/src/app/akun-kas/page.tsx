@@ -6,6 +6,7 @@ import {
   IconBrandWhatsapp,
   IconCashBanknote,
   IconPlus,
+  IconTrash,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FormEvent, useEffect, useState } from 'react';
@@ -37,6 +38,12 @@ interface AccountMutation {
   creator?: { name: string };
 }
 
+const MUTATION_LABELS: Record<string, string> = {
+  OPERATIONAL_EXPENSE: 'BIAYA OPERASIONAL',
+  OPERATIONAL_OUT: 'BELANJA TOKO',
+  OPERATIONAL_IN: 'TAMBAH MODAL',
+};
+
 export default function AkunKasPage() {
   const queryClient = useQueryClient();
   const user = getStoredUser();
@@ -56,7 +63,7 @@ export default function AkunKasPage() {
   // Operational modal
   const [opOpen, setOpOpen] = useState(false);
   const [opAccountId, setOpAccountId] = useState('');
-  const [opType, setOpType] = useState<'OPERATIONAL_OUT' | 'OPERATIONAL_IN'>('OPERATIONAL_OUT');
+  const [opType, setOpType] = useState<'OPERATIONAL_EXPENSE' | 'OPERATIONAL_OUT' | 'OPERATIONAL_IN'>('OPERATIONAL_OUT');
   const [opAmount, setOpAmount] = useState('');
   const [opDesc, setOpDesc] = useState('');
   const [opErr, setOpErr] = useState<string | null>(null);
@@ -65,6 +72,10 @@ export default function AkunKasPage() {
   const [adjustTarget, setAdjustTarget] = useState<CashAccount | null>(null);
   const [adjustVal, setAdjustVal] = useState('');
   const [adjustDesc, setAdjustDesc] = useState('');
+
+  // Delete account modal
+  const [deleteTarget, setDeleteTarget] = useState<CashAccount | null>(null);
+  const [deleteErr, setDeleteErr] = useState<string | null>(null);
 
   // Create new cash account modal
   const [newAccOpen, setNewAccOpen] = useState(false);
@@ -163,6 +174,25 @@ export default function AkunKasPage() {
     onSuccess: () => {
       invalidateAll();
       setAdjustTarget(null);
+    },
+  });
+
+  const deleteAccMutation = useMutation({
+    mutationFn: (id: string) => apiFetch(`/cash-accounts/${id}`, { method: 'DELETE' }),
+    onSuccess: async (_res, id) => {
+      setDeleteTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['account-mutations'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      // Tunggu daftar terbaru dulu supaya pilihan form tidak terisi akun yang baru dihapus.
+      await queryClient.invalidateQueries({ queryKey: ['cash-accounts'] });
+      const clear = (current: string) => (current === id ? '' : current);
+      setFromId(clear);
+      setToId(clear);
+      setOpAccountId(clear);
+      setAccountFilter(clear);
+    },
+    onError: (err: unknown) => {
+      setDeleteErr(err instanceof Error ? err.message : 'Gagal menghapus akun');
     },
   });
 
@@ -295,6 +325,7 @@ export default function AkunKasPage() {
                   </div>
                 </div>
                 {canEditBalance && (
+                  <div className="mt-3 flex items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -302,11 +333,26 @@ export default function AkunKasPage() {
                       setAdjustVal(String(acc.balance));
                       setAdjustDesc('');
                     }}
-                    className="mt-3 inline-flex items-center gap-1 self-start text-xs font-medium text-slate-500 hover:text-[#0F4C81] dark:text-slate-400 dark:hover:text-blue-400"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-[#0F4C81] dark:text-slate-400 dark:hover:text-blue-400"
                   >
                     <IconAdjustments className="h-3.5 w-3.5" />
                     <span>Edit Saldo</span>
                   </button>
+                  {acc.code !== 'LACI_CASH' && (
+                    <button
+                      type="button"
+                      aria-label={`Hapus akun ${acc.name}`}
+                      onClick={() => {
+                        setDeleteErr(null);
+                        setDeleteTarget(acc);
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-[#B91C1C] dark:text-slate-400 dark:hover:text-red-400"
+                    >
+                      <IconTrash className="h-3.5 w-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                  </div>
                 )}
               </div>
             ))}
@@ -365,7 +411,7 @@ export default function AkunKasPage() {
                       </td>
                       <td className="px-4 py-3 text-xs">
                         <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold dark:bg-slate-800">
-                          {m.mutationType}
+                          {MUTATION_LABELS[m.mutationType] ?? m.mutationType}
                         </span>
                       </td>
                       <td
@@ -492,7 +538,7 @@ export default function AkunKasPage() {
         open={opOpen}
         onClose={() => setOpOpen(false)}
         title="Catat Operasional / Belanja Toko"
-        subtitle="Mencatat pengeluaran toko (kertas struk, listrik, makan, dll) atau modal masuk."
+        subtitle="Belanja Toko = beli barang jualan. Biaya Operasional = listrik, makan, gaji, kertas struk, dll."
       >
         <form onSubmit={handleOp} className="space-y-4">
           {opErr && (
@@ -508,7 +554,8 @@ export default function AkunKasPage() {
                 onChange={(e) => setOpType(e.target.value as typeof opType)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
               >
-                <option value="OPERATIONAL_OUT">Uang Keluar (Belanja/Biaya)</option>
+                <option value="OPERATIONAL_OUT">Belanja Toko (profit tetap)</option>
+                <option value="OPERATIONAL_EXPENSE">Biaya Operasional (kurangi profit)</option>
                 <option value="OPERATIONAL_IN">Uang Masuk (Tambah Modal)</option>
               </select>
             </div>
@@ -618,6 +665,54 @@ export default function AkunKasPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Account Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title={`Hapus Akun: ${deleteTarget?.name || ''}`}
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-4">
+          {deleteErr && (
+            <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">
+              {deleteErr}
+            </div>
+          )}
+          <p className="text-sm text-slate-700 dark:text-slate-200">
+            {deleteTarget && Number(deleteTarget.balance) !== 0 ? (
+              <>
+                Akun ini masih punya saldo <strong>{formatRupiah(deleteTarget.balance)}</strong>. Pindahkan
+                lewat Pindah Saldo, atau ubah jadi 0 lewat Edit Saldo kalau salah input, lalu hapus.
+              </>
+            ) : (
+              'Akun hilang dari daftar dan pilihan transaksi. Riwayat transaksi lamanya tetap tersimpan.'
+            )}
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setDeleteTarget(null)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium dark:border-slate-700"
+            >
+              Batal
+            </button>
+            {deleteTarget && Number(deleteTarget.balance) === 0 && (
+              <button
+                type="button"
+                disabled={deleteAccMutation.isPending}
+                onClick={() => {
+                  setDeleteErr(null);
+                  deleteAccMutation.mutate(deleteTarget.id);
+                }}
+                className="rounded-lg bg-[#B91C1C] px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-60"
+              >
+                Hapus Akun
+              </button>
+            )}
+          </div>
+        </div>
       </Modal>
 
       {/* Create New Cash Account Modal */}

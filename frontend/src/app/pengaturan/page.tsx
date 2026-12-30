@@ -43,6 +43,8 @@ export default function PengaturanTarifPage() {
   const catalogsQuery = useQuery({
     queryKey: ['service-catalogs'],
     queryFn: () => apiFetch<ServiceCatalog[]>('/service-catalogs'),
+    // Fee & jasa transfer nominalnya bebas, tidak punya tarif.
+    select: (list) => list.filter((c) => c.category !== 'FEE'),
   });
 
   const createMutation = useMutation({

@@ -15,12 +15,14 @@ import {
   IconUpload,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AppShell } from '@/components/AppShell';
 import { Modal } from '@/components/Modal';
 import { EmptyState, ErrorState, LoadingState } from '@/components/StateViews';
 import { apiFetch, downloadApiFile, getStoredUser, userCan } from '@/lib/api';
 import { formatDateTimeWib, formatRupiah } from '@/lib/format';
+import { printReceipt } from '@/lib/receipt';
 
 type PriceType = 'RETAIL' | 'WHOLESALE';
 
@@ -49,6 +51,7 @@ interface PhysicalSale {
   id: string;
   invoiceNo: string;
   subtotal: number;
+  paidAmount: number | null;
   totalHpp: number;
   totalProfit: number;
   isDebt: boolean;
@@ -112,6 +115,8 @@ export default function KasirFisikPage() {
   const [paymentAccountId, setPaymentAccountId] = useState('');
   const [isDebt, setIsDebt] = useState(false);
   const [customerName, setCustomerName] = useState('');
+  const [paidStr, setPaidStr] = useState('');
+  const [autoPrint, setAutoPrint] = useState(true);
   const [activeTab, setActiveTab] = useState<'products' | 'sales' | 'movements'>('products');
 
   // Product Modals
@@ -141,10 +146,15 @@ export default function KasirFisikPage() {
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const [lastSale, setLastSale] = useState<PhysicalSale | null>(null);
   const [voidTarget, setVoidTarget] = useState<PhysicalSale | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [voidPin, setVoidPin] = useState('');
   const [voidError, setVoidError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAutoPrint(localStorage.getItem('autoPrintReceipt') !== '0');
+  }, []);
 
   const productsQuery = useQuery({
     queryKey: ['products', searchTerm],
@@ -153,6 +163,13 @@ export default function KasirFisikPage() {
         `/products${searchTerm.trim() ? `?search=${encodeURIComponent(searchTerm.trim())}` : ''}`,
       ),
   });
+
+  const openRestock = (p: Product) => {
+    setRestockTarget(p);
+    setRestockQty('10');
+    setRestockCost(String(p.hpp));
+    setRestockNotes('');
+  };
 
   const accountsQuery = useQuery({
     queryKey: ['cash-accounts'],
@@ -222,7 +239,7 @@ export default function KasirFisikPage() {
 
   const checkoutMutation = useMutation({
     mutationFn: () =>
-      apiFetch('/physical-sales', {
+      apiFetch<PhysicalSale>('/physical-sales', {
         method: 'POST',
         body: JSON.stringify({
           items: cart.map((c) => ({
@@ -232,10 +249,14 @@ export default function KasirFisikPage() {
           })),
           paymentAccountId: isDebt ? undefined : paymentAccountId,
           isDebt,
+          paidAmount: isDebt || !paidStr ? undefined : paidAmount,
           customerName: customerName.trim() || undefined,
         }),
       }),
-    onSuccess: () => {
+    onSuccess: (sale) => {
+      setLastSale(sale);
+      if (autoPrint) printReceipt(sale);
+      setPaidStr('');
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['physical-sales'] });
       queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
@@ -385,6 +406,7 @@ export default function KasirFisikPage() {
         }),
       }),
     onSuccess: () => {
+      setLastSale(null); // struk tersimpan sudah tidak sesuai status terbaru
       queryClient.invalidateQueries({ queryKey: ['physical-sales'] });
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
@@ -407,6 +429,7 @@ export default function KasirFisikPage() {
         body: JSON.stringify({ paymentAccountId }),
       }),
     onSuccess: () => {
+      setLastSale(null); // struk tersimpan sudah tidak sesuai status terbaru
       queryClient.invalidateQueries({ queryKey: ['physical-sales'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
       queryClient.invalidateQueries({ queryKey: ['cash-accounts'] });
@@ -414,6 +437,9 @@ export default function KasirFisikPage() {
   });
 
   const cartTotal = cart.reduce((s, c) => s + cartUnitPrice(c) * c.qty, 0);
+  const paidAmount = parseInt(paidStr || '0', 10);
+  const change = paidAmount - cartTotal;
+  const underpaid = !isDebt && paidStr !== '' && change < 0;
   const cartProfit = cart.reduce(
     (s, c) => s + (cartUnitPrice(c) - c.product.hpp) * c.qty,
     0,
@@ -615,7 +641,10 @@ export default function KasirFisikPage() {
                 {cart.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setCart([])}
+                    onClick={() => {
+                      setCart([]);
+                      setPaidStr('');
+                    }}
                     className="text-xs font-semibold text-red-600 hover:underline dark:text-red-400"
                   >
                     Kosongkan
@@ -702,9 +731,34 @@ export default function KasirFisikPage() {
                         >
                           <IconMinus className="h-3.5 w-3.5" />
                         </button>
-                        <span className="w-7 text-center text-xs font-bold">
-                          {item.qty}
-                        </span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          aria-label={`Jumlah ${item.product.name}`}
+                          value={item.qty || ''}
+                          onFocus={(e) => e.target.select()}
+                          onChange={(e) => {
+                            const typed = parseInt(e.target.value.replace(/\D/g, '') || '0', 10);
+                            const qty = Math.min(typed, item.product.stock);
+                            if (typed > qty) {
+                              setScanFeedback({
+                                type: 'err',
+                                text: `Stok ${item.product.name} maksimal ${item.product.stock}`,
+                              });
+                            }
+                            setCart((prev) =>
+                              prev.map((c) => (c.product.id === item.product.id ? { ...c, qty } : c)),
+                            );
+                          }}
+                          // Kotak boleh kosong saat mengetik; ditinggalkan kosong kembali ke 1.
+                          onBlur={() => {
+                            if (item.qty > 0) return;
+                            setCart((prev) =>
+                              prev.map((c) => (c.product.id === item.product.id ? { ...c, qty: 1 } : c)),
+                            );
+                          }}
+                          className="w-14 rounded border border-slate-300 bg-white py-1 text-center text-sm font-bold dark:border-slate-700 dark:bg-slate-800"
+                        />
                         <button
                           type="button"
                           aria-label="Tambah jumlah"
@@ -781,14 +835,77 @@ export default function KasirFisikPage() {
                 />
               )}
 
+              {!isDebt && (
+                <div className="space-y-2">
+                  <label className="flex items-center justify-between gap-3 text-sm">
+                    <span className="shrink-0 text-slate-600 dark:text-slate-300">Uang Bayar (Rp)</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={paidStr ? paidAmount.toLocaleString('id-ID') : ''}
+                      onChange={(e) => setPaidStr(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                      placeholder="Kosong = uang pas"
+                      className="w-full max-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-right text-base font-bold placeholder:text-xs placeholder:font-normal dark:border-slate-700 dark:bg-slate-800"
+                    />
+                  </label>
+                  {paidStr !== '' && cart.length > 0 && (
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-slate-600 dark:text-slate-300">
+                        {underpaid ? 'Uang Kurang' : 'Kembalian'}
+                      </span>
+                      <span
+                        className={`money-val text-lg font-bold ${
+                          underpaid
+                            ? 'text-[#B91C1C] dark:text-red-400'
+                            : 'text-[#15803D] dark:text-emerald-400'
+                        }`}
+                      >
+                        {formatRupiah(Math.abs(change))}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={autoPrint}
+                  onChange={(e) => {
+                    setAutoPrint(e.target.checked);
+                    localStorage.setItem('autoPrintReceipt', e.target.checked ? '1' : '0');
+                  }}
+                  className="h-4 w-4 accent-[#0F4C81]"
+                />
+                <span>Cetak struk otomatis</span>
+              </label>
+
               <button
                 type="button"
-                disabled={cart.length === 0 || checkoutMutation.isPending}
+                disabled={cart.length === 0 || underpaid || checkoutMutation.isPending}
                 onClick={() => checkoutMutation.mutate()}
                 className="w-full min-h-[44px] rounded-lg bg-[#15803D] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
               >
                 {checkoutMutation.isPending ? 'Menyimpan...' : 'Bayar & Simpan Penjualan'}
               </button>
+
+              {lastSale && cart.length === 0 && lastSale.paidAmount != null && (
+                <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm dark:border-emerald-900 dark:bg-emerald-950/40">
+                  <span>Kembalian</span>
+                  <strong className="money-val text-xl text-[#15803D] dark:text-emerald-400">
+                    {formatRupiah(lastSale.paidAmount - lastSale.subtotal)}
+                  </strong>
+                </div>
+              )}
+              {lastSale && cart.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => printReceipt(lastSale)}
+                  className="w-full min-h-[44px] rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold dark:border-slate-700"
+                >
+                  Cetak Struk {lastSale.invoiceNo}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -813,6 +930,14 @@ export default function KasirFisikPage() {
               {tab.label}
             </button>
           ))}
+          {canManageProducts && (
+            <Link
+              href="/tambah-stok"
+              className="rounded-lg bg-[#15803D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#166534]"
+            >
+              + Tambah Stok
+            </Link>
+          )}
         </div>
 
         {/* Tab 1: Products */}
@@ -890,12 +1015,7 @@ export default function KasirFisikPage() {
                               <div className="inline-flex flex-wrap justify-end gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setRestockTarget(p);
-                                    setRestockQty('10');
-                                    setRestockCost(String(p.hpp));
-                                    setRestockNotes('');
-                                  }}
+                                  onClick={() => openRestock(p)}
                                   className="inline-flex items-center gap-1 rounded border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
                                 >
                                   <IconPackageImport className="h-3.5 w-3.5" />
@@ -1003,6 +1123,13 @@ export default function KasirFisikPage() {
                       <td className="px-4 py-3 text-right">
                         {s.status === 'COMPLETED' && (
                           <div className="inline-flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => printReceipt(s)}
+                              className="rounded border border-slate-300 px-2.5 py-1 text-xs font-semibold dark:border-slate-700"
+                            >
+                              Struk
+                            </button>
                             {s.isDebt && !s.debtPaid && (
                               <button
                                 type="button"
